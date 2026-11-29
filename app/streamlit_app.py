@@ -231,16 +231,144 @@ def page_settings(api_base: str) -> None:
     st.subheader("Configuration (Masked Secrets)")
     st.json(settings.masked_summary())
 
-    st.subheader("Model Selection")
-    models = [settings.MODEL_NAME, settings.FALLBACK_MODEL, settings.TERTIARY_MODEL]
-    st.session_state["selected_model"] = st.selectbox(
-        "Primary Model Preference",
-        options=models,
-        index=models.index(st.session_state["selected_model"])
-        if st.session_state["selected_model"] in models
-        else 0,
+    # ── LLM Provider Selector ─────────────────────────────────────────────────
+    st.divider()
+    st.subheader("🤖 LLM Provider")
+
+    provider_labels = {
+        "openai": "🟢 OpenAI  (gpt-4o / gpt-4o-mini)",
+        "openai_compatible": "🔵 OpenAI-Compatible  (Groq, Together AI, DeepSeek, LM Studio…)",
+        "ollama": "🟠 Ollama  (local, free)",
+        "gemini": "🔴 Google Gemini  (gemini-2.0-flash)",
+    }
+    provider_keys = list(provider_labels.keys())
+    current_provider = settings.LLM_PROVIDER if settings.LLM_PROVIDER in provider_keys else "openai"
+    selected_provider = st.selectbox(
+        "Active LLM Provider",
+        options=provider_keys,
+        format_func=lambda k: provider_labels[k],
+        index=provider_keys.index(current_provider),
+        help="Set LLM_PROVIDER in your .env to persist this choice.",
     )
 
+    # Context-sensitive provider details
+    if selected_provider == "openai":
+        st.info(
+            f"**Primary model:** `{settings.MODEL_NAME}`  \n"
+            f"**Fallback model:** `{settings.FALLBACK_MODEL}`  \n"
+            f"**Tertiary model:** `{settings.TERTIARY_MODEL}` (Anthropic, if key set)"
+        )
+        key_set = bool(settings.OPENAI_API_KEY)
+        st.metric("OPENAI_API_KEY", "✅ Set" if key_set else "❌ Not set")
+
+    elif selected_provider == "openai_compatible":
+        st.info(
+            "Works with **Groq**, **Together AI**, **DeepSeek**, **LM Studio**, "
+            "**Mistral**, and any OpenAI-compatible endpoint."
+        )
+        col1, col2 = st.columns(2)
+        col1.metric("Base URL", settings.OPENAI_COMPATIBLE_BASE_URL or "❌ Not set")
+        col2.metric("Model", settings.OPENAI_COMPATIBLE_MODEL)
+        col1.metric("API Key", "✅ Set" if settings.OPENAI_COMPATIBLE_API_KEY else "❌ Not set")
+
+        with st.expander("📋 Quick setup examples"):
+            st.code(
+                "# Groq (fastest inference)\n"
+                "OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1\n"
+                "OPENAI_COMPATIBLE_API_KEY=gsk_...\n"
+                "OPENAI_COMPATIBLE_MODEL=llama3-8b-8192\n\n"
+                "# Together AI\n"
+                "OPENAI_COMPATIBLE_BASE_URL=https://api.together.xyz/v1\n"
+                "OPENAI_COMPATIBLE_API_KEY=...\n"
+                "OPENAI_COMPATIBLE_MODEL=meta-llama/Llama-3-8b-chat-hf\n\n"
+                "# DeepSeek\n"
+                "OPENAI_COMPATIBLE_BASE_URL=https://api.deepseek.com/v1\n"
+                "OPENAI_COMPATIBLE_API_KEY=...\n"
+                "OPENAI_COMPATIBLE_MODEL=deepseek-chat\n\n"
+                "# LM Studio (local)\n"
+                "OPENAI_COMPATIBLE_BASE_URL=http://localhost:1234/v1\n"
+                "OPENAI_COMPATIBLE_API_KEY=lm-studio\n"
+                "OPENAI_COMPATIBLE_MODEL=<your-loaded-model>",
+                language="env",
+            )
+
+    elif selected_provider == "ollama":
+        st.info(
+            "Runs entirely **locally** — no API key needed.  \n"
+            "Make sure [Ollama](https://ollama.com/download) is running and the model is pulled."
+        )
+        col1, col2 = st.columns(2)
+        col1.metric("Server URL", settings.OLLAMA_BASE_URL)
+        col2.metric("Model", settings.OLLAMA_MODEL)
+
+        with st.expander("📋 Ollama quick setup"):
+            st.code(
+                "# Install Ollama\n"
+                "# → https://ollama.com/download\n\n"
+                "# Pull a model\n"
+                "ollama pull llama3.2\n"
+                "ollama pull mistral\n"
+                "ollama pull phi3\n\n"
+                "# Set in .env\n"
+                "LLM_PROVIDER=ollama\n"
+                "OLLAMA_BASE_URL=http://localhost:11434\n"
+                "OLLAMA_MODEL=llama3.2",
+                language="bash",
+            )
+
+        # Test Ollama connectivity
+        if st.button("🔗 Test Ollama Connection"):
+            try:
+                resp = httpx.get(f"{settings.OLLAMA_BASE_URL}/api/tags", timeout=5.0)
+                if resp.status_code == 200:
+                    models_found = [m["name"] for m in resp.json().get("models", [])]
+                    st.success(
+                        f"✅ Ollama reachable. Models available: `{', '.join(models_found) or 'none pulled yet'}`"
+                    )
+                else:
+                    st.warning(f"Ollama responded with status {resp.status_code}")
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Cannot reach Ollama at `{settings.OLLAMA_BASE_URL}`: {exc}")
+
+    elif selected_provider == "gemini":
+        st.info(
+            f"Uses **Google Gemini** via `langchain-google-genai`.  \n"
+            f"Model: `{settings.GEMINI_MODEL}`  \n"
+            f"Get your key → [Google AI Studio](https://aistudio.google.com/app/apikey)"
+        )
+        st.metric("GOOGLE_API_KEY", "✅ Set" if settings.GOOGLE_API_KEY else "❌ Not set")
+        st.metric("GEMINI_MODEL", settings.GEMINI_MODEL)
+
+        with st.expander("📋 Gemini quick setup"):
+            st.code(
+                "# .env\n"
+                "LLM_PROVIDER=gemini\n"
+                "GOOGLE_API_KEY=AIza...\n"
+                "GEMINI_MODEL=gemini-2.0-flash   # or gemini-1.5-pro",
+                language="env",
+            )
+
+    if selected_provider != current_provider:
+        st.warning(
+            f"You selected **{selected_provider}**, but the active provider in `.env` is **{current_provider}**.  \n"
+            "Update `LLM_PROVIDER` in your `.env` file and restart the app to switch providers."
+        )
+
+    # ── Model Selection (OpenAI only) ─────────────────────────────────────────
+    if selected_provider == "openai":
+        st.divider()
+        st.subheader("Model Selection")
+        models = [settings.MODEL_NAME, settings.FALLBACK_MODEL, settings.TERTIARY_MODEL]
+        st.session_state["selected_model"] = st.selectbox(
+            "Primary Model Preference",
+            options=models,
+            index=models.index(st.session_state["selected_model"])
+            if st.session_state["selected_model"] in models
+            else 0,
+        )
+
+    # ── Connection Checks ─────────────────────────────────────────────────────
+    st.divider()
     st.subheader("Connection Checks")
     col1, col2, col3 = st.columns(3)
 
